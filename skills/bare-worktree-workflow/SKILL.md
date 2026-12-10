@@ -116,6 +116,44 @@ The plugin bundles five zero-dependency Bash scripts in `../../scripts/` coverin
 - **Add Feature Worktree:** [`worktree-add.sh`](../../scripts/worktree-add.sh) `<name> [base-branch] [branch-name]` — Provisions `wt/<name>`, mirrors root `node_modules` safely for pnpm v12+, symlinks subpackage `node_modules`, copies untracked `.env`/`.env.local` files from `main/`, and runs optional post-add hooks.
 - **Drop Feature Worktree:** [`worktree-drop.sh`](../../scripts/worktree-drop.sh) `<name> [--delete-branch|-d] [--force|-f]` — Verifies worktree cleanliness, unlinks mirrored `node_modules` and untracked `.env` files, and safely removes the worktree (refusing destructive removal or unmerged branch deletion unless `--force` is explicitly authorized).
 
+### 4.1. HITL Shared Hooks Setup (`setup-bare-wt-hooks.sh`)
+
+When the user asks to configure shared Git hooks (e.g., `/bare-worktree-workflow set up hooks`), do **not** run `setup-bare-wt-hooks.sh` blindly or from inside `main/`. Follow this 4-step HITL mini-grill procedure:
+
+1. **Inspect `main/` First (Do Not Ask Discoverable Facts):**
+   - Verify bare-worktree layout (`PROJECT_ROOT="$(dirname "$WORKTREE_ROOT")"` from `main/`).
+   - Detect Python signals (`pyproject.toml`, `pytest.ini`, `requirements.txt`, `uv.lock`, `.venv/`).
+   - Detect TypeScript/Node signals (`package.json`, `pnpm-workspace.yaml`, `turbo.json`, `turbo.jsonc`).
+   - Check tool availability (`command -v gitleaks`) and any existing project schema-check scripts (e.g., `scripts/*schema*.sh`).
+   - Check current `git config --local --get core.hooksPath` and whether any worktree has a conflicting `config.worktree` override.
+
+2. **1-Round Mini-Grill (Propose & Wait for Approval):**
+   Present the 4 wizard sections in a single numbered round with recommended answers pre-filled from Step 1 (worded so `"yes"` accepts all recommendations, or the user can override specific items):
+   - **Q1 — Python checks:** Enable? (`y/n`) — if `y`: runner (`uv` / `venv` / `python`), Ruff on pre-push (`y/n`), pytest on pre-push (`y/n`).
+   - **Q2 — TypeScript/pnpm checks:** Enable? (`y/n`) — if `y`: runner (`turbo` / `scripts`), typecheck on pre-push (`y/n`), tests on pre-push (`y/n`).
+   - **Q3 — Security & schema:** Gitleaks on staged pre-commit (`y/n`), project-owned Bash schema checker path (none or relative path).
+   - **Q4 — GitHub Actions CI:** Generate `main/.github/workflows/git-guards.yml`? (`y/n`) — if `y`: runtime versions and CI install command.
+
+   **STOP and wait** for the user's explicit confirmation before running the script.
+
+3. **Execute from `<project-root>/` via `stdin`:**
+   Run `setup-bare-wt-hooks.sh` from `$PROJECT_ROOT` (never from `main/`), piping the user's confirmed answers in the exact prompt order followed by `y` for the final `Apply this configuration?` prompt:
+
+   ```bash
+   (cd "$PROJECT_ROOT" && printf '%s\n' \
+     "<py_en>" ... \
+     "<ts_en>" ... \
+     "<gitleaks>" "<schema_en>" ... \
+     "<ci_en>" ... \
+     "y" \
+     | bash "<plugin-root>/scripts/setup-bare-wt-hooks.sh")
+   ```
+
+4. **Verify & Report:**
+   - Confirm `git -C "$WORKTREE_ROOT" config --local --get core.hooksPath` points to `$PROJECT_ROOT/.bare/hooks`.
+   - Show the generated `$PROJECT_ROOT/.bare/hooks/config.sh` summary.
+   - If a GitHub Actions workflow was generated, note its path (`main/.github/workflows/git-guards.yml`) and leave it unstaged for the user to review.
+
 ## 5. Standard Feature Worktree Creation
 
 Use for an independent feature based on `main` or another explicitly selected stable branch.
